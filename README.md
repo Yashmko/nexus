@@ -56,11 +56,11 @@ TARGET → SCOPE → RECON → ATTACK SURFACE → TEST → HYPOTHESIS → CRITIC
 
 Play, pause, step, and reset the whole assessment like a case file. Select any stage to inspect its metadata, tools, assigned agent, hypotheses, and evidence context — with keyboard shortcuts for rapid operator navigation.
 
-### 🛡️ Approval-gated governance
-Role-aware access (owners, analysts, reviewers, approvers), visible authorization posture, durable approval requests and decisions, and a notification delivery ledger. A mission never advances on a silent side effect.
+### 🛡️ Approval workflow
+Mission participation and ownership checks, visible authorization posture, durable approval requests and decisions, and a notification delivery ledger. Assignment roles are recorded but not yet enforced for all actions. Approval decisions do not currently gate mission transitions or tool execution; see findings F-04 to F-06 in the [security review](docs/security-review/FINDINGS.md).
 
 ### 🧾 Evidence custody
-Evidence is a first-class, decision-linked artifact — chain-of-custody metadata, uploader ownership, provenance, and links back to findings and approvals. Raw bytes are designed for S3-compatible object storage; the database keeps the metadata and the trail.
+Evidence records capture uploader, artifact metadata, and mission context. Raw bytes are designed for S3-compatible object storage while the database keeps the metadata. Cryptographic evidence integrity and complete custody auditing remain roadmap items (F-08 and F-09).
 
 ### 🗺️ Interactive Attack Surface
 A topology-style map of assets and services with live search, type/risk filters, a detailed asset inspector (services, exposures, evidence provenance), and direct navigation into linked findings and evidence.
@@ -75,7 +75,7 @@ A real case ledger, not a fixture list: create missions, filter by risk and stat
 Persisted report records with mission scope, findings and evidence snapshots, ownership context, version history, and browser-side **Markdown / JSON / PDF** export.
 
 ### 🔍 Audit ledger
-An owner-scoped operational history covering lifecycle changes, assignments, approvals, attachments, and notifications — an immutable-style record of *what happened, when, and who decided*.
+A mission-scoped operational history covering lifecycle changes, assignments, approvals, attachments, and notifications. The API does not expose activity-row edits, but the ledger is not yet cryptographically tamper-evident.
 
 ### 🧰 Safe tooling surfaces
 A tool registry and terminal staging interface that communicate status, command context, and execution boundaries as UI state — deliberately **non-executing** until governed adapters exist.
@@ -132,10 +132,18 @@ docs/      Brand assets and the security review deliverables (docs/security-revi
 
 ## 🚀 Getting started
 
+CI uses Node.js 22 and the pnpm version declared in `package.json`.
+
 ```bash
-pnpm install   # install dependencies
-pnpm dev       # start the development server
+corepack enable
+pnpm install --frozen-lockfile
+cp .env.example .env
+pnpm dev
 ```
+
+The environment template lists the service configuration needed for authenticated, persisted workflows. Fill in your own MySQL-compatible database and Manus OAuth configuration; hosted storage integrations require their corresponding service credentials. The development server alone does not provision those services. Apply migrations only against a development database you control.
+
+For validation without configuring a live service, run the type check, test suite and production build. The [security test results](docs/security-review/TEST_RESULTS.md) describe fixture coverage and limitations.
 
 | Command | What it does |
 |---|---|
@@ -187,4 +195,6 @@ Charcoal and slate surfaces. Off-white content. **Signal Slate `#8DA4B5`** reser
 
 ## 📜 License
 
-MIT — but remember: NEXUS is a governance instrument. Use it on systems you are explicitly authorized to test.
+Released under the [MIT License](LICENSE). Use NEXUS on systems you are explicitly authorized to test.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow and [SECURITY.md](SECURITY.md) for vulnerability reporting.

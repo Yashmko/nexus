@@ -132,10 +132,18 @@ docs/      Brand assets and the security review deliverables (docs/security-revi
 
 ## 🚀 Getting started
 
+CI uses Node.js 22 and the pnpm version declared in `package.json`.
+
 ```bash
-pnpm install   # install dependencies
-pnpm dev       # start the development server
+corepack enable
+pnpm install --frozen-lockfile
+cp .env.example .env
+pnpm dev
 ```
+
+The environment template lists the service configuration needed for authenticated, persisted workflows. Fill in your own MySQL-compatible database and Manus OAuth configuration; hosted storage integrations require their corresponding service credentials. The development server alone does not provision those services. Apply migrations only against a development database you control.
+
+For validation without configuring a live service, run the type check, test suite and production build. The [security test results](docs/security-review/TEST_RESULTS.md) describe fixture coverage and limitations.
 
 | Command | What it does |
 |---|---|
@@ -187,4 +195,6 @@ Charcoal and slate surfaces. Off-white content. **Signal Slate `#8DA4B5`** reser
 
 ## 📜 License
 
-MIT — but remember: NEXUS is a governance instrument. Use it on systems you are explicitly authorized to test.
+Released under the [MIT License](LICENSE). Use NEXUS on systems you are explicitly authorized to test.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow and [SECURITY.md](SECURITY.md) for vulnerability reporting.

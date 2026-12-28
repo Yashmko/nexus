@@ -143,7 +143,12 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.stack ?? error.message : error);
+  const message = error instanceof Error ? error.stack ?? error.message : String(error);
+  console.error(message);
+  // GitHub Actions annotations remain readable through the checks API even
+  // when the sandbox cannot download the raw Actions log archive.
+  const annotation = message.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  console.error(`::error::${annotation}`);
   process.exitCode = 1;
 }).finally(async () => {
   try { await cleanup(runId, missionPrefix); } catch (error) { console.error("Cleanup failed", error); process.exitCode = 1; }

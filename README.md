@@ -23,6 +23,8 @@
 
 📖 Full technical description → **[NEXUS_PROJECT_DETAILS.md](NEXUS_PROJECT_DETAILS.md)**
 
+**Current branch:** the active entry point is an authenticated, database-backed **Case Workspace**. It replaces the synthetic demo entry point with real case ownership, participants, evidence metadata, approval decisions, audit events, and canonical report revisions. The older forensic replay components remain in the repository for reference but are not rendered by `Home.tsx`.
+
 </div>
 
 ---
@@ -57,10 +59,10 @@ TARGET → SCOPE → RECON → ATTACK SURFACE → TEST → HYPOTHESIS → CRITIC
 Play, pause, step, and reset the whole assessment like a case file. Select any stage to inspect its metadata, tools, assigned agent, hypotheses, and evidence context — with keyboard shortcuts for rapid operator navigation.
 
 ### 🛡️ Approval workflow
-Mission participation and ownership checks, visible authorization posture, durable approval requests and decisions, and a notification delivery ledger. Assignment roles are recorded but not yet enforced for all actions. Approval decisions do not currently gate mission transitions or tool execution; see findings F-04 to F-06 in the [security review](docs/security-review/FINDINGS.md).
+Mission participation and ownership checks, visible authorization posture, durable approval requests and decisions, recipient-scoped notification records, and an explicit role matrix. Analysts and reviewers can contribute evidence and request review; approvers decide assigned requests. Approval decisions **do not currently gate mission status changes or an external executor**; see F-06 in the [security review](docs/security-review/FINDINGS.md).
 
 ### 🧾 Evidence custody
-Evidence records capture uploader, artifact metadata, and mission context. Raw bytes are designed for S3-compatible object storage while the database keeps the metadata. Cryptographic evidence integrity and complete custody auditing remain roadmap items (F-08 and F-09).
+Evidence records capture uploader, artifact metadata, mission context, and a server-computed SHA-256 digest. Raw bytes are designed for private S3-compatible/local storage while the database keeps the metadata. Mission-prefixed downloads require a session, mission access, and an exact registered attachment key. External object-store integrity, capture-source metadata, and read-event auditing remain open (F-08 and F-09).
 
 ### 🗺️ Interactive Attack Surface
 A topology-style map of assets and services with live search, type/risk filters, a detailed asset inspector (services, exposures, evidence provenance), and direct navigation into linked findings and evidence.
@@ -68,14 +70,14 @@ A topology-style map of assets and services with live search, type/risk filters,
 ### 📋 Findings & Evidence registers
 Searchable, filterable forensic registers with full review states — validated, rejected, carried into the report — and detailed provenance views.
 
-### 📚 Authenticated multi-mission Portfolio
-A real case ledger, not a fixture list: create missions, filter by risk and status, manage analyst/reviewer/approver assignments, request approvals, inspect posture, and archive — all behind secured, owner-scoped tRPC procedures.
+### 📚 Authenticated case workspace
+A real case ledger, not a fixture list: create cases, inspect canonical ownership and scope, manage analyst/reviewer/approver assignments, request and decide approvals, preserve evidence, review audit events, and archive — all behind secured tRPC procedures. Archived cases remain readable and reject mutations.
 
-### 📄 Reports with history
-Persisted report records with mission scope, findings and evidence snapshots, ownership context, version history, and browser-side **Markdown / JSON / PDF** export.
+### 📄 Canonical reports with history
+Persisted report revisions include the canonical case, participants, approvals, activity, selected evidence, and a SHA-256 content hash. The authenticated server exports **Markdown / JSON**; altered canonical snapshots are rejected. Legacy report rows remain separately labeled and are not claimed as canonical. Browser-side PDF export remains available in the older report workspace, not as a claim of server-side PDF generation.
 
 ### 🔍 Audit ledger
-A mission-scoped operational history covering lifecycle changes, assignments, approvals, attachments, and notifications. The API does not expose activity-row edits, but the ledger is not yet cryptographically tamper-evident.
+A mission-scoped operational history covering lifecycle changes, assignments, approvals, attachments, notifications, and report generation. New entries form a SHA-256 hash chain and are verified by the Activity view; legacy entries are identified separately. Database append-only privileges, retention/export, and evidence-read auditing remain roadmap items.
 
 ### 🧰 Safe tooling surfaces
 A tool registry and terminal staging interface that communicate status, command context, and execution boundaries as UI state — deliberately **non-executing** until governed adapters exist.
@@ -92,7 +94,7 @@ React 19 + TypeScript + Tailwind CSS
         ▼
 Express server + tRPC router
         │
-        ├──▶ Manus OAuth session context
+        ├──▶ Manus OAuth or OIDC session context
         ├──▶ Drizzle ORM ──▶ MySQL-compatible database
         ├──▶ S3-compatible object storage (evidence bytes & artifacts)
         └──▶ Future isolated execution service
@@ -128,7 +130,7 @@ drizzle/   Drizzle schema, relations, and SQL migrations
 docs/      Brand assets and the security review deliverables (docs/security-review/)
 ```
 
-**Data model:** `users` · `report_records` · `missions` · `mission_assignments` · `mission_approvals` · `mission_activity` · `mission_attachments` · `mission_notifications` — separating identity, governance, operational history, evidence metadata, and report snapshots.
+**Data model:** `users` · `auth_sessions` · `report_records` · `missions` · `mission_assignments` · `mission_approvals` · `mission_activity` · `mission_attachments` · `mission_notifications` — separating identity, revocable sessions, governance, operational history, evidence metadata, and canonical report snapshots. See `drizzle/0003_canonical_case_contracts.sql` for the additive upgrade migration.
 
 ## 🚀 Getting started
 
@@ -151,6 +153,22 @@ For validation without configuring a live service, run the type check, test suit
 | `pnpm test` | Runs the Vitest suite |
 | `pnpm build` | Produces client and server production bundles |
 | `pnpm db:push` | Generates & applies Drizzle migrations |
+
+### Real MySQL verification
+
+The default test suite uses synthetic in-memory fixtures and never requires a database. To opt into destructive verification, use a **dedicated database whose name ends in `_test`** and set both the explicit opt-in and its connection URL:
+
+```bash
+NEXUS_MYSQL_TEST=isolated \
+MYSQL_MIGRATION_TEST_DATABASE_URL='mysql://user:password@127.0.0.1:3306/nexus_migration_test' \
+pnpm test:mysql:migration
+
+NEXUS_MYSQL_TEST=isolated \
+MYSQL_TEST_DATABASE_URL='mysql://user:password@127.0.0.1:3306/nexus_workflow_test' \
+pnpm test:mysql:workflow
+```
+
+The migration harness checks baseline-to-canonical upgrades and fresh installs. The workflow harness uses synthetic rows, local temporary evidence storage, concurrency checks, and cleanup. Neither command should be pointed at a development or production database. GitHub Actions runs both against an isolated MySQL 8.4 service; consult the PR checks for the actual result.
 
 ## ⚠️ Safety boundary — read this
 

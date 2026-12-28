@@ -45,18 +45,7 @@ jobs:
           NEXUS_MYSQL_TEST: isolated
           MYSQL_MIGRATION_TEST_DATABASE_URL: mysql://root:test-only@127.0.0.1:3306/nexus_test
       - name: Verify MySQL workflows and concurrency
-        run: |
-          set +e
-          log_file="$RUNNER_TEMP/mysql-workflow.log"
-          pnpm exec tsx server/mysqlWorkflow.integration.ts >"$log_file" 2>&1
-          status=$?
-          cat "$log_file"
-          if [ "$status" -ne 0 ]; then
-            tail -n 40 "$log_file" | while IFS= read -r line; do
-              printf '::error::%s\n' "$line"
-            done
-          fi
-          exit "$status"
+        run: pnpm exec tsx server/mysqlWorkflow.integration.ts 2>&1
         env:
           NEXUS_MYSQL_TEST: isolated
           MYSQL_TEST_DATABASE_URL: mysql://root:test-only@127.0.0.1:3306/nexus_test

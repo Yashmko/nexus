@@ -1,5 +1,25 @@
 # NEXUS Security Review — Findings
 
+> **Current-branch addendum — 2026-12-28.** The detailed findings below are the historical baseline audit and its reproduction evidence. The canonical-workflow pull request supersedes their status where noted here. Local verification at this checkpoint: TypeScript passed, **109 tests in 14 files passed**, and the production build passed. Real-MySQL migration and workflow/concurrency harnesses passed in [GitHub Actions run 52359417992](https://github.com/Yashmko/nexus/actions/runs/52359417992) on commit `d356204`; the final PR-head check is tracked separately. Browser and deployed-provider checks remain explicitly unverified.
+>
+> | Finding | Current status |
+> |---|---|
+> | F-01 self-approval | Fixed; requester self-assignment and self-decision are rejected. |
+> | F-02 evidence access | Fixed; mission objects require a session, mission access, and an exact registered attachment key. Non-`missions/` Forge objects remain a separate public-namespace risk. |
+> | F-03 application binding | Fixed; the JWT `appId` must match this deployment. |
+> | F-04 assignment roles | Implemented with an explicit matrix: owner/admin manage; analyst/reviewer read, contribute evidence, request review, and generate reports; approver reads/generates reports and decides assigned reviews. Approval enforcement for external execution is still absent (F-06). |
+> | F-05 approver eligibility | Fixed when an assignee is supplied: the user must exist and hold the mission's `approver` assignment. Unassigned administrator/owner queues remain supported; only the assignee or an administrator can decide. |
+> | F-06 approval gate | Still a documented gap: no external executor exists, and mission status updates do not require an approval. |
+> | F-07 request forgery | Explicit JSON media-type, Origin/Fetch-Site, and nonce checks added; cookies use a safe HTTP development fallback and `SameSite=None` only with `Secure`. |
+> | F-08 audit provenance | Partial: new activity rows have SHA-256 hash chains and report writes are audited. Legacy rows are identified, not falsely verified; database append-only privileges and read-event auditing remain absent. |
+> | F-09 evidence provenance | Partial: server-computed SHA-256, evidence counters, MIME validation, and private storage are implemented. Capture-source metadata and external object-store integrity remain unverified. |
+> | F-10 errors/resource controls | Partial: domain errors map to appropriate tRPC codes and in-process mutation/evidence rate limits exist. Distributed quotas and multi-instance limiting remain absent. |
+> | F-11 notification visibility | Fixed for non-administrators: notification reads are recipient-scoped as well as mission-scoped. |
+> | F-12 session lifetime | Partial: database-backed sessions, revocation, legacy-token migration, and an eight-hour default TTL are implemented. Rotation and sign-out-everywhere remain absent. |
+> | F-13 debug credentials | The historical collector redaction fix remains in place; development-only logging is not a production security boundary. |
+>
+> The unverified-area table below is historical. U-6 has passing opt-in MySQL migration/workflow harness results in CI (run 52359417992), though production grants/replication remain a deployment review; U-5, U-3, U-1, U-2, U-4, U-7, and U-8 still require their respective browser, deployment, external-service, or supply-chain checks.
+
 Severity is assigned with the rubric below and reflects impact **and** demonstrated reachability. Nothing here is rated on the basis of a pattern alone: every finding lists the code path that was traced and the test that exercises it.
 
 | Severity | Meaning |

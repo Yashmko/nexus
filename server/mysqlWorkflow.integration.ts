@@ -14,6 +14,19 @@ const openId = (role: string) => `mysql-${role}-${runId}`;
 let connection: Connection | undefined;
 let database: Awaited<ReturnType<typeof import("./db").getDb>> | undefined;
 let storageDirectory: string | undefined;
+let stage = "initialization";
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.stack ?? error.message : String(error);
+}
+
+function annotateError(error: unknown): void {
+  const annotation = `${stage}: ${errorMessage(error)}`
+    .replace(/%/g, "%25")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+  console.error(`::error::${annotation}`);
+}
 
 function assertIsolatedDatabase(value: string | undefined): asserts value is string {
   if (process.env.NEXUS_MYSQL_TEST !== "isolated") throw new Error("Set NEXUS_MYSQL_TEST=isolated to opt in to synthetic MySQL verification.");
@@ -68,6 +81,7 @@ async function main() {
   const { appRouter } = await import("./routers");
   const { sdk } = await import("./_core/sdk");
 
+  stage = "seed synthetic users";
   const roles = [["owner", "user"], ["analyst", "user"], ["reviewer", "user"], ["approver", "user"], ["outsider", "user"], ["admin", "admin"]] as const;
   for (const [role, userRole] of roles) {
     await db.upsertUser({ openId: openId(role), name: `MySQL ${role}`, email: `${role}@example.invalid`, role: userRole, lastSignedIn: new Date() });
@@ -90,21 +104,25 @@ async function main() {
   const reviewerId = (await db.getUserByOpenId(openId("reviewer")))!.id;
   const approverId = (await db.getUserByOpenId(openId("approver")))!.id;
 
+  stage = "create canonical case";
   const created = await owner.missions.create({ missionKey: `${missionPrefix}-A`, title: "MySQL workflow case", account: "synthetic-account", scope: "10.60.0.0/24", risk: "medium" });
   assert.equal(created.ownerId, (await db.getUserByOpenId(openId("owner")))!.id);
   for (const [userId, role] of [[analystId, "analyst"], [reviewerId, "reviewer"], [approverId, "approver"]] as const) {
     await owner.missions.assign({ missionId: created.id, userId, role });
   }
   await owner.missions.update({ missionId: created.id, scope: "10.60.0.0/24 and synthetic-app.internal" });
+  stage = "assign participants and store evidence";
   const attachments = await analyst.missions.attachEvidence({ missionId: created.id, fileName: "mysql-evidence.txt", mimeType: "text/plain", contentBase64: Buffer.from("isolated mysql evidence").toString("base64") });
   const evidence = attachments?.find((item) => item.fileName === "mysql-evidence.txt");
   assert(evidence?.sha256);
+  stage = "request and decide approval";
   const requested = await analyst.missions.requestApproval({ missionId: created.id, type: "Human review", summary: "Review isolated evidence.", assignedApproverId: approverId });
   const approval = requested?.find((item) => item.missionId === created.id && item.status === "pending");
   assert(approval);
   const decided = await approver.missions.decideApproval({ approvalId: approval.id, decision: "approved", decisionNote: "Reviewed in isolated MySQL test." });
   assert.equal(decided?.status, "approved");
 
+  stage = "generate and export first report";
   const firstReport = await analyst.reports.generate({ missionId: created.id, evidenceIds: [evidence.id] });
   assert.equal(firstReport.revision, 1);
   assert.equal(firstReport.missionInternalId, created.id);
@@ -115,6 +133,7 @@ async function main() {
   assert.equal(exportedBody.snapshot.case.id, created.id);
   assert.equal(exportedBody.snapshot.evidence[0]?.sha256, evidence.sha256);
 
+  stage = "concurrent report revisions";
   const concurrent = await Promise.all([analyst.reports.generate({ missionId: created.id }), analyst.reports.generate({ missionId: created.id })]);
   assert.deepEqual(concurrent.map((report) => report.revision).sort((a, b) => (a ?? 0) - (b ?? 0)), [2, 3]);
   assert.equal(new Set(concurrent.map((report) => report.id)).size, 2);
@@ -122,6 +141,7 @@ async function main() {
   assert.deepEqual(history.filter((report) => report.missionInternalId === created.id).map((report) => report.revision).sort((a, b) => (a ?? 0) - (b ?? 0)), [1, 2, 3]);
   assert.equal((await reviewer.missions.verifyActivity({ missionId: created.id }))?.valid, true);
 
+  stage = "cross-case isolation and archive";
   const second = await outsider.missions.create({ missionKey: `${missionPrefix}-B`, title: "Isolation case", account: "synthetic-account", scope: "10.61.0.0/24", risk: "low" });
   await expectCode(outsider.reports.generate({ missionId: second.id, evidenceIds: [evidence.id] }), "BAD_REQUEST");
   await expectCode(outsider.missions.evidence({ attachmentId: evidence.id }), "NOT_FOUND");
@@ -133,6 +153,7 @@ async function main() {
   await expectCode(analyst.reports.generate({ missionId: created.id }), "PRECONDITION_FAILED");
   await expectCode(analyst.missions.attachEvidence({ missionId: created.id, fileName: "late.txt", mimeType: "text/plain", contentBase64: Buffer.from("late").toString("base64") }), "PRECONDITION_FAILED");
 
+  stage = "session revocation";
   const sessionToken = await sdk.createSessionToken(openId("owner"), { name: "MySQL owner" });
   const request = { headers: { cookie: `app_session_id=${sessionToken}` } } as unknown as TrpcContext["req"];
   assert.equal((await sdk.authenticateRequest(request)).openId, openId("owner"));
@@ -143,15 +164,20 @@ async function main() {
 }
 
 main().catch((error) => {
-  const message = error instanceof Error ? error.stack ?? error.message : String(error);
-  console.error(message);
+  console.error(errorMessage(error));
   // GitHub Actions annotations remain readable through the checks API even
   // when the sandbox cannot download the raw Actions log archive.
-  const annotation = message.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-  console.error(`::error::${annotation}`);
+  annotateError(error);
   process.exitCode = 1;
 }).finally(async () => {
-  try { await cleanup(runId, missionPrefix); } catch (error) { console.error("Cleanup failed", error); process.exitCode = 1; }
+  try {
+    stage = "cleanup";
+    await cleanup(runId, missionPrefix);
+  } catch (error) {
+    console.error("Cleanup failed", error);
+    annotateError(error);
+    process.exitCode = 1;
+  }
   if (database?.$client) await (database.$client as unknown as { end: () => Promise<void> }).end().catch(() => undefined);
   if (connection) await connection.end().catch(() => undefined);
   if (storageDirectory) await fs.rm(storageDirectory, { recursive: true, force: true }).catch(() => undefined);

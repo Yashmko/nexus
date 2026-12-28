@@ -25,7 +25,7 @@ function annotateError(error: unknown): void {
     .replace(/%/g, "%25")
     .replace(/\r/g, "%0D")
     .replace(/\n/g, "%0A");
-  console.error(`::error::${annotation}`);
+  console.log(`::error::${annotation}`);
 }
 
 function assertIsolatedDatabase(value: string | undefined): asserts value is string {

@@ -45,7 +45,7 @@ jobs:
           NEXUS_MYSQL_TEST: isolated
           MYSQL_MIGRATION_TEST_DATABASE_URL: mysql://root:test-only@127.0.0.1:3306/nexus_test
       - name: Verify MySQL workflows and concurrency
-        run: pnpm exec tsx server/mysqlWorkflow.integration.ts
+        run: pnpm exec tsx server/mysqlWorkflow.integration.ts 2>&1
         env:
           NEXUS_MYSQL_TEST: isolated
           MYSQL_TEST_DATABASE_URL: mysql://root:test-only@127.0.0.1:3306/nexus_test

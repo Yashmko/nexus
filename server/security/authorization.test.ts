@@ -70,15 +70,15 @@ describe("mission visibility (horizontal privilege)", () => {
     await expect(outsiderCaller.missions.activity({ missionId: MISSIONS.owned })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(outsiderCaller.missions.attachments({ missionId: MISSIONS.owned })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(outsiderCaller.missions.assignments({ missionId: MISSIONS.owned })).rejects.toMatchObject({ code: "NOT_FOUND" });
-    // Notifications apply the same scope predicate but return an empty list
-    // instead of NOT_FOUND (no records are disclosed either way).
-    expect(await outsiderCaller.missions.notifications({ missionId: MISSIONS.owned })).toHaveLength(0);
+    await expect(outsiderCaller.missions.notifications({ missionId: MISSIONS.owned })).rejects.toMatchObject({ code: "NOT_FOUND" });
 
     const analystCaller = callerFor(analyst());
     expect(await analystCaller.missions.activity({ missionId: MISSIONS.owned })).toHaveLength(2);
     expect(await analystCaller.missions.attachments({ missionId: MISSIONS.owned })).toHaveLength(1);
     expect(await analystCaller.missions.assignments({ missionId: MISSIONS.owned })).toHaveLength(4);
-    expect(await analystCaller.missions.notifications({ missionId: MISSIONS.owned })).toHaveLength(1);
+    // Alerts are recipient-scoped; an analyst cannot read the approver's alert.
+    expect(await analystCaller.missions.notifications({ missionId: MISSIONS.owned })).toHaveLength(0);
+    expect(await callerFor(approver()).missions.notifications({ missionId: MISSIONS.owned })).toHaveLength(1);
   });
 
   it("scopes the approval and notification queues to visible missions", async () => {
@@ -98,7 +98,7 @@ describe("owner / administrator controls", () => {
     expect(await callerFor(owner()).missions.archive({ missionId: MISSIONS.owned })).toMatchObject({ archived: true, status: "archived" });
 
     for (const user of [analyst(), reviewer(), approver()]) {
-      await expect(callerFor(user).missions.archive({ missionId: MISSIONS.owned })).rejects.toThrow(/owner or administrator/i);
+      await expect(callerFor(user).missions.archive({ missionId: MISSIONS.owned })).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
 
     await expect(callerFor(outsider()).missions.archive({ missionId: MISSIONS.owned })).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -114,7 +114,7 @@ describe("owner / administrator controls", () => {
     for (const user of [analyst(), reviewer(), approver()]) {
       await expect(
         callerFor(user).missions.assign({ missionId: MISSIONS.owned, userId: USERS.outsider, role: "reviewer" }),
-      ).rejects.toThrow(/owner or administrator/i);
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
 
     await expect(
@@ -187,9 +187,9 @@ describe("evidence attachments", () => {
     expect(activity[0]?.actorId).toBe(USERS.analyst);
   });
 
-  it("accepts uploads from any assigned participant role (documented gap: assignment role is not enforced)", async () => {
+  it("allows analyst/reviewer contributors and denies an approver-only assignment", async () => {
     stubForge();
-    for (const user of [analyst(), reviewer(), approver()]) {
+    for (const user of [analyst(), reviewer()]) {
       const attachments = await callerFor(user).missions.attachEvidence({
         missionId: MISSIONS.owned,
         fileName: "role-check.txt",
@@ -198,6 +198,12 @@ describe("evidence attachments", () => {
       });
       expect(attachments?.length).toBeGreaterThan(0);
     }
+    await expect(callerFor(approver()).missions.attachEvidence({
+      missionId: MISSIONS.owned,
+      fileName: "role-check.txt",
+      mimeType: "text/plain",
+      contentBase64: Buffer.from("x").toString("base64"),
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("rejects empty evidence payloads", async () => {
@@ -229,18 +235,20 @@ describe("report version access", () => {
     expect(await callerFor(outsider()).reports.owner({ reportId: 1 })).toBeNull();
   });
 
-  it("stamps saved report versions with the authenticated owner", async () => {
+  it("creates canonical revisions owned by the case, never by client-supplied identity", async () => {
     const saved = await callerFor(analyst()).reports.save({
       missionId: "MIS-OWNED",
-      title: "Analyst report",
-      scope: "10.0.0.0/24",
+      title: "Client title must not replace the case title",
+      scope: "attacker-controlled-scope",
       status: "draft",
-      summary: "Analyst-scoped summary",
-      findingSnapshot: [],
-      evidenceSnapshot: [],
+      summary: "Ignored legacy narrative",
+      findingSnapshot: [{ synthetic: true }],
+      evidenceSnapshot: [{ synthetic: true }],
     });
-    expect(saved?.ownerId).toBe(USERS.analyst);
-    expect(await callerFor(owner()).reports.latest({ missionId: "MIS-OWNED" })).toMatchObject({ id: 1, ownerId: USERS.owner });
+    expect(saved).toMatchObject({ ownerId: USERS.owner, createdById: USERS.analyst, missionInternalId: MISSIONS.owned, revision: 1, source: "canonical", scope: "10.0.0.0/24" });
+    expect(saved?.findingSnapshot).toEqual({ findings: [] });
+    expect(await callerFor(owner()).reports.latest({ missionId: "MIS-OWNED" })).toMatchObject({ id: saved?.id, ownerId: USERS.owner });
+    await expect(callerFor(outsider()).reports.get({ reportId: saved!.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });
 
@@ -262,16 +270,25 @@ describe("API surface", () => {
         "missions.attachments",
         "missions.create",
         "missions.decideApproval",
+        "missions.detail",
+        "missions.evidence",
+        "missions.get",
         "missions.list",
         "missions.notifications",
         "missions.requestApproval",
+        "missions.update",
         "missions.users",
+        "missions.verifyActivity",
+        "reports.export",
+        "reports.generate",
+        "reports.get",
         "reports.history",
         "reports.latest",
         "reports.owner",
         "reports.save",
         "system.health",
         "system.notifyOwner",
+        "system.readiness",
       ].sort(),
     );
   });
@@ -295,6 +312,6 @@ describe("actor identity", () => {
   it("denies a non-owner even when the payload claims administrator identity", async () => {
     await expect(
       callerFor(analyst()).missions.archive({ missionId: MISSIONS.owned, role: "admin", userId: USERS.admin } as unknown as { missionId: number }),
-    ).rejects.toThrow(/owner or administrator/i);
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });

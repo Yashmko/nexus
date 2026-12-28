@@ -47,7 +47,7 @@ describe("approval requests", () => {
     await expect(callerFor(outsider()).missions.requestApproval(input)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("accepts requests from any assigned participant, including a reviewer (documented gap: assignment role is not enforced)", async () => {
+  it("accepts review requests from an assigned reviewer", async () => {
     const queue = await callerFor(reviewer()).missions.requestApproval({
       missionId: MISSIONS.owned,
       type: "scope expansion",
@@ -103,18 +103,18 @@ describe("approval decisions", () => {
     expect(decided).toMatchObject({ status: "rejected", decidedById: USERS.admin });
   });
 
-  it("denies an operator who is not the assigned approver", async () => {
+  it("denies non-assignees and outsiders without disclosing the approval", async () => {
     await expect(
       callerFor(unassignedApprover()).missions.decideApproval({ approvalId: APPROVALS.pendingAssigned, decision: "approved", decisionNote: "" }),
-    ).rejects.toThrow(/assigned approver or an administrator/i);
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
 
     await expect(
       callerFor(analyst()).missions.decideApproval({ approvalId: APPROVALS.pendingAssigned, decision: "approved", decisionNote: "" }),
-    ).rejects.toThrow(/assigned approver or an administrator/i);
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     await expect(
       callerFor(outsider()).missions.decideApproval({ approvalId: APPROVALS.pendingAssigned, decision: "approved", decisionNote: "" }),
-    ).rejects.toThrow(/assigned approver or an administrator/i);
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("denies unauthenticated decisions", async () => {
@@ -165,21 +165,14 @@ describe("approval decisions", () => {
     expect(stored?.decidedById).toBeNull();
   });
 
-  it("documents that a non-participant named as approver can still decide (gap, not fixed in this review)", async () => {
-    const queue = await callerFor(owner()).missions.requestApproval({
+  it("rejects an approver who is not an eligible mission participant", async () => {
+    await expect(callerFor(owner()).missions.requestApproval({
       missionId: MISSIONS.owned,
       type: "external review",
       summary: "Assigned to an operator outside the mission.",
       assignedApproverId: USERS.unassignedApprover,
-    });
-    const created = queue?.find((approval) => approval.summary === "Assigned to an operator outside the mission.");
-
-    const decided = await callerFor(unassignedApprover()).missions.decideApproval({
-      approvalId: created!.id,
-      decision: "approved",
-      decisionNote: "Decided without mission membership.",
-    });
-    expect(decided).toMatchObject({ status: "approved", decidedById: USERS.unassignedApprover });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(harness.tables.mission_approvals.some((row) => row.summary === "Assigned to an operator outside the mission.")).toBe(false);
   });
 });
 

@@ -68,19 +68,9 @@ export async function notifyOwner(
 ): Promise<boolean> {
   const { title, content } = validatePayload(payload);
 
-  if (!ENV.forgeApiUrl) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Notification service URL is not configured.",
-    });
-  }
-
-  if (!ENV.forgeApiKey) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Notification service API key is not configured.",
-    });
-  }
+  // Notifications are an optional delivery ledger, never a reason to roll back
+  // an otherwise valid human-review request.
+  if (ENV.notificationProvider === "none" || !ENV.forgeApiUrl || !ENV.forgeApiKey) return false;
 
   const endpoint = buildEndpointUrl(ENV.forgeApiUrl);
 
@@ -94,6 +84,7 @@ export async function notifyOwner(
         "connect-protocol-version": "1",
       },
       body: JSON.stringify({ title, content }),
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!response.ok) {

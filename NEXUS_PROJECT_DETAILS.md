@@ -4,11 +4,13 @@
 
 This document is the long-form description of the NEXUS project. It is written so that it can be reused in a GitHub repository, portfolio, technical proposal, product specification, project presentation, or README. It distinguishes the capabilities implemented in the current repository from capabilities intentionally reserved for future engineering phases.
 
+> **Current-branch implementation note (2026-12-28):** `client/src/pages/Home.tsx` now renders `CaseWorkspace`, an authenticated canonical case application. The older forensic replay and fixture-driven workspace components remain in the source tree for reference but are not the active entry point. Canonical reports, server-side session revocation, evidence digests, audit hash chains, role enforcement, OIDC/Manus configuration, readiness checks, and request controls are implemented as described below. Real-MySQL migration and workflow/concurrency checks passed in GitHub Actions run `52359417992`; authenticated browser E2E and deployed-environment verification remain separate checkpoints. See `docs/security-review/TEST_RESULTS.md` for the exact verification boundary.
+
 ## 1. Executive Summary
 
 NEXUS is an AI-oriented cybersecurity operations interface designed for teams performing **authorized, explicitly scoped security assessments**. Its central idea is that a security assessment should be treated as a controlled mission with a visible chain of reasoning. Every important state should answer four questions: what was permitted, what was attempted, what evidence supports the conclusion, and who approved the next action.
 
-The current implementation provides a serious web-based mission-control experience with a restrained monochrome forensic-ledger design. The interface contains a replayable mission timeline, scope and authorization indicators, hypotheses, validation decisions, findings, evidence records, agent activity, tool status, terminal staging, reports, settings, and an authenticated multi-mission portfolio. The backend persists report records and mission-governance records through secured tRPC procedures backed by MySQL-compatible storage.
+The active implementation provides an authenticated canonical case workspace with a restrained forensic-ledger design. It manages case scope and ownership, participants, evidence records, approval decisions, activity, and immutable report revisions through secured tRPC procedures backed by MySQL-compatible storage. The older replayable timeline, hypothesis, agent, terminal, and settings components remain available as source reference material, but the current `Home.tsx` entry point does not render them with synthetic mission data.
 
 The current system is a **governance and investigation workspace**, not a production autonomous scanner. It does not silently scan public targets, execute offensive tools against external systems, fabricate security findings, or claim that AI agents have completed operations that were not actually executed. Scanner execution, Python orchestration, provider integrations, SQLite core services, and a fully local desktop sidecar remain future engineering phases.
 
@@ -57,23 +59,23 @@ The project is also designed around a safety boundary: a platform can be useful 
 
 ### 5.1 Operator entry and mission context
 
-The operator enters the NEXUS workspace through the React client. The shell presents a persistent navigation structure and a mission header containing safety posture, mission identity, scope, authorization, ruleset, and data-handling context. The current timeline view is a controlled local interface that preserves replay position, selected stage, hypothesis focus, evidence tab, and approval state within the browser interaction model.
+The operator signs in through the same-origin Manus OAuth or OIDC entry point. The active React client presents a canonical case directory and a case workspace with Overview, Participants & review, Evidence, Activity, and Reports tabs. Case identity, ownership, scope, assignments, evidence metadata, decisions, activity, and report revisions come from authenticated server queries; no local demo record is submitted to the live procedures.
 
-### 5.2 Mission timeline
+### 5.2 Mission timeline (reference prototype)
 
-The timeline is the visual spine of NEXUS. It is composed of ten conceptual stages: Target, Scope, Recon, Attack Surface, Test, Hypothesis, Critic, Validation, Evidence, and Report. Selecting a stage changes its detail card, associated metadata, tools, assigned agent, and evidence context. Replay controls allow the operator to play, pause, step backward, step forward, or reset the sequence. The interface also provides keyboard shortcuts for rapid operator navigation.
+The older timeline component is retained as a visual/reference prototype, not as the active canonical data path. It is composed of ten conceptual stages: Target, Scope, Recon, Attack Surface, Test, Hypothesis, Critic, Validation, Evidence, and Report. Selecting a stage changes its detail card, associated metadata, tools, assigned agent, and evidence context. Replay controls allow the operator to play, pause, step backward, step forward, or reset the sequence. The interface also provides keyboard shortcuts for rapid operator navigation.
 
-### 5.3 Mission portfolio and governance
+### 5.3 Canonical case workspace and governance
 
-The Portfolio workspace is the authenticated case ledger. It is designed for multiple mission records rather than a single hard-coded assessment. An authorized user can create a mission, search and filter mission records, inspect mission posture, view owner and scope context, archive a mission, manage assignments, request approval, and review approval decisions according to backend permission rules.
+The Case Workspace is the authenticated case ledger. It supports multiple persisted cases rather than a single hard-coded assessment. An authorized user can create a case, inspect its canonical identity and scope, manage assignments according to the server-side role matrix, request and decide human reviews, inspect activity and evidence metadata, generate report revisions, and archive a case. Archived cases remain readable and reject mutations.
 
 ### 5.4 Audit, evidence, and alerts
 
-The selected mission exposes an audit panel containing activity records, evidence attachment metadata, and approval-alert delivery records. Evidence bytes are intended to live in object storage while the database keeps metadata such as file name, MIME type, size, storage key, URL, uploader, mission, and creation time. Approval-related notification rows provide a delivery ledger instead of treating an alert as an untraceable side effect.
+The selected case exposes activity records, evidence attachment metadata, integrity verification, and recipient-scoped approval-alert delivery records. Evidence bytes are intended to live in private object or local storage while the database keeps file name, MIME type, size, storage key, URL, uploader, mission, creation time, and a server-computed SHA-256 digest. New activity entries form a hash chain; legacy entries are identified separately rather than claimed as verified.
 
-### 5.5 Reports
+### 5.5 Canonical reports
 
-The Reports workspace supports a structured report record containing mission identity, scope, status, summary, finding snapshot, and evidence snapshot. The interface retains report history and ownership context. It also supports browser-side Markdown, JSON, and PDF export for the locally displayed report state. The persistence model is designed to support future version comparison when real authenticated report records exist.
+The Reports tab supports structured canonical report revisions containing mission identity, scope, status, summary, participants, approvals, activity, selected evidence, and finding data. Each canonical row has a numeric mission relation, monotonically increasing revision, creator, and SHA-256 content hash. The authenticated server exports Markdown and JSON and rejects altered canonical snapshots. Legacy rows remain separately labeled; browser-side PDF export in the older report component is not a server-side PDF capability.
 
 ### 5.6 Findings and evidence review
 
@@ -139,7 +141,7 @@ Express server + tRPC router
 
 ### 7.2 Frontend layers
 
-The frontend is a React single-page application. `Home.tsx` provides the NEXUS shell, mission header, persistent navigation, timeline replay, hypothesis selection, evidence tabs, report approval interaction, keyboard shortcuts, and workspace transitions. `FunctionalWorkspace.tsx` renders the Dashboard, Attack Surface, Findings, Evidence, Agents, Tools, Terminal, Reports, and Settings workspaces. `PortfolioWorkspace.tsx` renders authenticated mission governance. Shared UI primitives are supplied by the shadcn/Radix-oriented component set in `client/src/components/ui`.
+The frontend is a React single-page application. `Home.tsx` renders `CaseWorkspace.tsx`, which provides the authenticated case directory, canonical case details, participant/review controls, evidence upload and credentialed download, activity verification, and canonical report generation/export. `FunctionalWorkspace.tsx`, the older timeline, and `PortfolioWorkspace.tsx` remain reference components but are not rendered by the active entry point. Shared UI primitives are supplied by the shadcn/Radix-oriented component set in `client/src/components/ui`.
 
 The design system uses a charcoal and slate base, off-white content, Signal Slate `#8DA4B5` for active or selected states, and semantic red, amber, and green only when communicating a meaningful security or approval state. Space Grotesk establishes display hierarchy, while IBM Plex Mono identifies machine data, timestamps, identifiers, commands, and evidence output.
 
@@ -149,7 +151,7 @@ The server uses Express as the HTTP host and tRPC as the typed API boundary. Pro
 
 ### 7.4 Persistence layers
 
-The relational model uses Drizzle ORM with a MySQL-compatible database connection. The current schema contains users, report records, missions, mission assignments, mission approvals, mission activity, mission attachments, and mission notifications. File bytes are not intended to be stored in relational columns; attachment rows retain object-storage references and metadata.
+The relational model uses Drizzle ORM with a MySQL-compatible database connection. The current schema contains users, revocable authentication sessions, report records, missions, mission assignments, mission approvals, mission activity, mission attachments, and mission notifications. Canonical report rows include a numeric mission relation, revision, source, snapshot, and content hash; new activity rows include hash-chain fields. File bytes are not intended to be stored in relational columns; attachment rows retain object-storage references and metadata.
 
 ### 7.5 Storage and secrets
 
@@ -169,7 +171,7 @@ The application is configured for built-in storage and object-storage helpers. E
 | API contract | tRPC 11 | End-to-end typed client/server procedures under the application API. |
 | Client data | TanStack React Query | Query caching, mutation state, invalidation, and loading/error behavior. |
 | Serialization | SuperJSON | Typed transport of structured values such as dates. |
-| Authentication | Manus OAuth | Authenticated browser sessions and server-side user context. |
+| Authentication | Manus OAuth or OpenID Connect | Authenticated browser sessions, PKCE/nonce handling, and server-side user context. |
 | ORM | Drizzle ORM | Type-safe relational schema and query construction. |
 | Database | MySQL-compatible database/TiDB-style connection | Persistent mission, report, approval, audit, and metadata records. |
 | Object storage | S3-compatible storage helpers | Evidence and artifact bytes outside the relational database. |
@@ -183,13 +185,14 @@ The application is configured for built-in storage and object-storage helpers. E
 
 | Table | Main responsibility |
 |---|---|
-| `users` | OAuth-linked user identity, role, timestamps, and sign-in state. |
-| `report_records` | Owner-scoped report snapshots with mission key, scope, status, summary, findings, and evidence data. |
+| `users` | OAuth/OIDC-linked user identity, role, timestamps, and sign-in state. |
+| `auth_sessions` | Server-side session identifiers, expiry, revocation, and last-seen timestamps; bearer tokens are not stored. |
+| `report_records` | Append-only report revisions with canonical mission relations, source, snapshot, content hash, scope, status, summary, findings, and evidence data. |
 | `missions` | Mission identity, owner, account, scope, lifecycle status, risk, stage, progress, and counters. |
 | `mission_assignments` | Explicit analyst, reviewer, or approver assignments for a mission. |
 | `mission_approvals` | Approval requests, assigned approvers, status, decision notes, deciding user, and decision time. |
-| `mission_activity` | Operational history for mission governance and lifecycle events. |
-| `mission_attachments` | Evidence attachment metadata and object-storage references. |
+| `mission_activity` | Operational history for mission governance, report, and lifecycle events, with hash-chain fields for new entries. |
+| `mission_attachments` | Evidence attachment metadata, server-computed digest, and private object-storage references. |
 | `mission_notifications` | Approval-alert delivery intent and delivery status. |
 
 The model separates **identity**, **governance**, **operational history**, **evidence metadata**, and **report snapshots**. This separation makes it possible to add an execution service later without allowing raw tool output or arbitrary file bytes to become the only source of truth.
@@ -265,7 +268,7 @@ Mission exists
 
 ### Implemented in the active repository
 
-The current repository contains the React/Tailwind NEXUS shell, the interactive Mission Timeline Replay, persistent navigation, workspace transitions, keyboard shortcuts, findings and evidence search/filter interfaces, Attack Surface topology interaction, agent and tool surfaces, terminal staging, browser-side report exports, authenticated report persistence, report ownership/history UI, authenticated mission portfolio operations, assignments, approval requests and decisions, audit activity, evidence attachment metadata, notification delivery records, database migrations, tests, and TypeScript/build configuration.
+The current repository contains the React/Tailwind canonical Case Workspace, authenticated case creation and ownership, participant role enforcement, approval requests and decisions, private evidence upload/download with SHA-256 metadata, hash-chained activity, canonical report revision generation and verified export, recipient-scoped notification records, database-backed session revocation, Manus/OIDC authentication, readiness and request controls, additive database migrations, isolated MySQL harnesses, and TypeScript/Vitest/build configuration. The older interactive prototype components remain in the repository for reference.
 
 The repository also includes the full-stack server template integration for Manus OAuth, Express, tRPC, Drizzle ORM, MySQL-compatible persistence, and built-in object-storage helpers. The project can be developed with the included scripts and validated with unit, type, build, and browser checks.
 
@@ -277,7 +280,7 @@ The active repository snapshot also does not include the unfinished iPhone-respo
 
 ### Verification status
 
-The implementation has been validated through project checks and non-live browser flows for the available features. Authenticated mission creation, real evidence upload, activity rendering, approval-alert delivery, and report-history comparison still require a real user mission record. No synthetic mission data should be inserted merely to make a screenshot or test appear successful.
+At the current checkpoint, TypeScript checking, **109 tests in 14 files**, and the production build pass locally using synthetic fixtures. Real-MySQL migration and workflow/concurrency harnesses passed in isolated GitHub Actions run `52359417992` on MySQL 8.4; that result is distinct from the fixture suite. Authenticated browser E2E, real evidence download through a deployed provider, approval-alert delivery, backup/restore, and production deployment remain pending. No synthetic mission data should be inserted into a live workspace merely to make a screenshot or test appear successful.
 
 ## 14. Development and Validation
 

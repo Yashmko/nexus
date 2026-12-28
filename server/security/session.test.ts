@@ -3,18 +3,22 @@
  * what the synthetic cron identity is allowed to see.
  */
 import type { Request } from "express";
+import { createHash } from "node:crypto";
 import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COOKIE_NAME } from "../../shared/const";
 import { ENV } from "../_core/env";
 import { sdk } from "../_core/sdk";
 import { setupSecurityDatabase } from "./harness";
+import { USERS } from "./fixtures";
 
 const reqWith = (headers: Record<string, string | undefined>) => ({ headers }) as unknown as Request;
 const cookieHeader = (token: string) => ({ cookie: `${COOKIE_NAME}=${token}` });
 
+let harness: ReturnType<typeof setupSecurityDatabase>;
+
 beforeEach(() => {
-  setupSecurityDatabase();
+  harness = setupSecurityDatabase();
 });
 
 afterEach(() => {
@@ -64,6 +68,29 @@ describe("session verification", () => {
   it("rejects requests that carry no credentials", async () => {
     await expect(sdk.authenticateRequest(reqWith({}))).rejects.toThrow(/invalid session cookie/i);
     await expect(sdk.authenticateRequest(reqWith({ cookie: `${COOKIE_NAME}=` }))).rejects.toThrow(/invalid session cookie/i);
+  });
+
+  it("revokes a database-backed session on logout", async () => {
+    const token = await sdk.createSessionToken("owner-a", { name: "NEXUS owner-a" });
+    const request = reqWith(cookieHeader(token));
+    await sdk.authenticateRequest(request);
+    expect(await sdk.revokeRequestSession(request)).toBe(true);
+    await expect(sdk.authenticateRequest(request)).rejects.toThrow(/expired or revoked/i);
+  });
+
+  it("migrates a legacy signed token without persisting the bearer token", async () => {
+    const legacy = await new SignJWT({ openId: "owner-a", appId: ENV.appId, name: "Legacy owner" })
+      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setExpirationTime(Math.floor(Date.now() / 1000) + 60)
+      .sign(new TextEncoder().encode(ENV.cookieSecret));
+    const request = reqWith(cookieHeader(legacy));
+    expect((await sdk.authenticateRequest(request)).id).toBe(USERS.owner);
+    const tokenId = createHash("sha256").update(legacy).digest("hex");
+    expect(harness.tables.auth_sessions).toHaveLength(1);
+    expect(harness.tables.auth_sessions[0]?.tokenId).toBe(tokenId);
+    expect(harness.tables.auth_sessions[0]?.tokenId).not.toBe(legacy);
+    expect(await sdk.revokeRequestSession(request)).toBe(true);
+    await expect(sdk.authenticateRequest(request)).rejects.toThrow(/expired or revoked/i);
   });
 
   it("gives the cron identity no access to tenant missions", async () => {

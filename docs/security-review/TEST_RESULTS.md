@@ -1,5 +1,9 @@
 # NEXUS Security Review — Test Results
 
+> **Current-branch checkpoint — 2026-12-28.** On `arena/1a5efc80-nexus`, the following commands were executed locally: `corepack pnpm check` exited 0; `corepack pnpm test` passed **14 test files / 109 tests**; `corepack pnpm build` exited 0. The production build emitted the normal Vite chunk-size warning. Test files are now included in TypeScript checking. [GitHub Actions run 52359417992](https://github.com/Yashmko/nexus/actions/runs/52359417992) passed install, type check, tests, fresh/upgraded MySQL 8.4 migrations, real workflow/concurrency verification, and the production build on commit `d356204`. The final PR-head check is tracked separately. No authenticated browser E2E, deployed-provider, backup/restore, or production verification has been performed.
+>
+> The sections below are retained as historical baseline-audit evidence. Their older test counts, commit ids, environment statements, and limitations describe that earlier review, not the current branch. See `SECURITY_CONTROLS.md` for the current control matrix.
+
 Every result below was produced by a command that was actually executed in the review environment. Nothing is projected, estimated, or copied from another run.
 
 ## 1. Environment
@@ -247,4 +251,4 @@ Each run executes `pnpm install --frozen-lockfile` → `pnpm check` → `pnpm te
 6. **Tests are not a coverage metric.** No coverage tooling was run and no coverage percentage is claimed.
 7. **Re-run before relying on these results.** The commands are `pnpm install --frozen-lockfile && pnpm test && pnpm check && pnpm build` (see `README.md`).
 8. **The debug-collector tests do not run a browser.** `client/public/__manus__/debug-collector.js` is loaded into a Node `vm` sandbox with stub `window`/`document`/`XMLHttpRequest`/`navigator`; the fetch wrapper's own report POST is played by a recording `fetch` whose payload is asserted against what `vite.config.ts` writes to `.manus-logs`. That covers the collector's capture and redaction logic, but not a real browser's `Headers`/`sendBeacon`/`XMLHttpRequest` implementations, and it cannot observe what a browser would put into the log. The end-to-end variant of this check (collector POST driven over real HTTP to a locally running dev server, log file inspected) is described in §5.
-9. **Test files are not type-checked.** `tsconfig.json` excludes `**/*.test.ts`, so `pnpm check` validates production code only; Vitest transpiles tests without type checking.
+9. **Historical limitation only:** the baseline review excluded test files from TypeScript checking. The current branch includes them in `tsconfig.json`, so `pnpm check` validates production and test sources; Vitest still executes the tests separately.

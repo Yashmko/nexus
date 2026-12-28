@@ -4,6 +4,7 @@ import axios, { type AxiosInstance } from "axios";
 import { parse as parseCookieHeader } from "cookie";
 import type { Request } from "express";
 import { SignJWT, jwtVerify } from "jose";
+import { createHash, randomUUID } from "node:crypto";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { ENV } from "./env";
@@ -22,6 +23,7 @@ export type SessionPayload = {
   openId: string;
   appId: string;
   name: string;
+  jti?: string;
 };
 
 const EXCHANGE_TOKEN_PATH = `/webdev.v1.WebDevAuthPublicService/ExchangeToken`;
@@ -155,6 +157,7 @@ class SDKServer {
 
   private getSessionSecret() {
     const secret = ENV.cookieSecret;
+    if (!secret) throw new Error("JWT_SECRET is not configured");
     return new TextEncoder().encode(secret);
   }
 
@@ -167,14 +170,24 @@ class SDKServer {
     openId: string,
     options: { expiresInMs?: number; name?: string } = {}
   ): Promise<string> {
-    return this.signSession(
-      {
-        openId,
-        appId: ENV.appId,
-        name: options.name || "",
-      },
-      options
+    const expiresInMs = options.expiresInMs ?? ENV.sessionTtlMs;
+    const tokenId = randomUUID();
+    const token = await this.signSession(
+      { openId, appId: ENV.appId, name: options.name || "", jti: tokenId },
+      { expiresInMs }
     );
+    // Cron identities are intentionally not tenant users and do not receive a
+    // persistent session row.
+    if (!openId.startsWith(CRON_OPEN_ID_PREFIX)) {
+      const user = await db.getUserByOpenId(openId);
+      if (!user) throw ForbiddenError("User not found");
+      await db.createAuthSession({
+        tokenId,
+        userId: user.id,
+        expiresAt: new Date(Date.now() + expiresInMs),
+      });
+    }
+    return token;
   }
 
   async signSession(
@@ -182,9 +195,10 @@ class SDKServer {
     options: { expiresInMs?: number } = {}
   ): Promise<string> {
     const issuedAt = Date.now();
-    const expiresInMs = options.expiresInMs ?? ONE_YEAR_MS;
+    const expiresInMs = options.expiresInMs ?? ENV.sessionTtlMs;
     const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1000);
     const secretKey = this.getSessionSecret();
+    const tokenId = payload.jti ?? randomUUID();
 
     return new SignJWT({
       openId: payload.openId,
@@ -192,13 +206,15 @@ class SDKServer {
       name: payload.name,
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setJti(tokenId)
+      .setIssuedAt(issuedAt)
       .setExpirationTime(expirationSeconds)
       .sign(secretKey);
   }
 
   async verifySession(
     cookieValue: string | undefined | null
-  ): Promise<{ openId: string; appId: string; name: string } | null> {
+  ): Promise<{ openId: string; appId: string; name: string; jti: string; legacy: boolean } | null> {
     if (!cookieValue) {
       console.warn("[Auth] Missing session cookie");
       return null;
@@ -209,12 +225,15 @@ class SDKServer {
       const { payload } = await jwtVerify(cookieValue, secretKey, {
         algorithms: ["HS256"],
       });
-      const { openId, appId, name } = payload as Record<string, unknown>;
+      const { openId, appId, name, jti: rawJti } = payload as Record<string, unknown>;
+      const legacy = rawJti === undefined;
+      const jti = typeof rawJti === "string" && rawJti.length > 0 ? rawJti : null;
 
       if (
         !isNonEmptyString(openId) ||
         !isNonEmptyString(appId) ||
-        !isNonEmptyString(name)
+        !isNonEmptyString(name) ||
+        (!legacy && !jti)
       ) {
         console.warn("[Auth] Session payload missing required fields");
         return null;
@@ -231,6 +250,10 @@ class SDKServer {
         openId,
         appId,
         name,
+        // Legacy tokens have no jti. Hash the complete token rather than
+        // persisting the bearer credential itself, then migrate on first use.
+        jti: jti ?? createHash("sha256").update(cookieValue).digest("hex"),
+        legacy,
       };
     } catch (error) {
       console.warn("[Auth] Session verification failed", String(error));
@@ -292,38 +315,68 @@ class SDKServer {
       return buildCronUser(userInfo);
     }
 
-    const sessionUserId = session.openId;
-    const signedInAt = new Date();
-    let user = await db.getUserByOpenId(sessionUserId);
-
-    // If user not in DB, sync from OAuth server automatically
-    if (!user) {
+    let persistedSession = await db.getAuthSession(session.jti);
+    let user = await db.getUserByOpenId(session.openId);
+    if (!persistedSession && session.legacy && user) {
+      // One-time, additive migration for tokens issued before database-backed
+      // sessions. The JWT signature and expiry are still checked above.
       try {
-        const userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
-        await db.upsertUser({
-          openId: userInfo.openId,
-          name: userInfo.name || null,
-          email: userInfo.email ?? null,
-          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-          lastSignedIn: signedInAt,
+        await db.createAuthSession({
+          tokenId: session.jti,
+          userId: user.id,
+          expiresAt: new Date(Date.now() + ENV.sessionTtlMs),
         });
-        user = await db.getUserByOpenId(userInfo.openId);
-      } catch (error) {
-        console.error("[Auth] Failed to sync user from OAuth:", error);
-        throw ForbiddenError("Failed to sync user info");
+      } catch {
+        // A concurrent first request may have inserted the same row.
       }
+      persistedSession = await db.getAuthSession(session.jti);
+    }
+    if (
+      !persistedSession ||
+      persistedSession.revokedAt ||
+      persistedSession.expiresAt.getTime() <= Date.now()
+    ) {
+      throw ForbiddenError("Session is expired or revoked");
     }
 
-    if (!user) {
+    if (!user || user.id !== persistedSession.userId) {
       throw ForbiddenError("User not found");
     }
 
-    await db.upsertUser({
-      openId: user.openId,
-      lastSignedIn: signedInAt,
-    });
-
+    // Avoid a write on every request; refresh the activity timestamp at most
+    // once every five minutes.
+    if (!persistedSession.lastSeenAt || Date.now() - persistedSession.lastSeenAt.getTime() > 5 * 60 * 1000) {
+      await db.touchAuthSession(session.jti);
+    }
     return user;
+  }
+
+  async revokeRequestSession(req: Request): Promise<boolean> {
+    const cookies = this.parseCookies(req.headers.cookie);
+    let token = cookies.get(COOKIE_NAME);
+    if (!token) {
+      const authorization = req.headers.authorization;
+      if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
+        token = authorization.slice(7);
+      }
+    }
+    const session = await this.verifySession(token);
+    if (!session) return false;
+    const existing = await db.getAuthSession(session.jti);
+    if (!existing && session.legacy) {
+      const user = await db.getUserByOpenId(session.openId);
+      if (!user) return false;
+      await db.createAuthSession({
+        tokenId: session.jti,
+        userId: user.id,
+        expiresAt: new Date(Date.now() + ENV.sessionTtlMs),
+        revokedAt: new Date(),
+      });
+      return true;
+    }
+    if (!existing) return false;
+    await db.revokeAuthSession(session.jti);
+    return true;
   }
 }
 

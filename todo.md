@@ -1,5 +1,16 @@
 # NEXUS Functional Frontend Checklist
 
+## Current canonical case and security pass — 2026-12-28
+
+- [x] Replace the synthetic demo entry point with the authenticated canonical Case Workspace.
+- [x] Add canonical mission/report relations, report snapshot hashes, evidence digests, activity hash chains, and server-side session revocation.
+- [x] Enforce mission/attachment authorization, assignment capabilities, approver eligibility, recipient-scoped notifications, request controls, and readiness handling.
+- [x] Add isolated real-MySQL migration and workflow/concurrency harnesses and configure them in GitHub Actions.
+- [x] Read and reconcile the real-MySQL CI result: [run 52359417992](https://github.com/Yashmko/nexus/actions/runs/52359417992) passed migrations, workflow/concurrency checks, and build on commit `d356204`.
+- [ ] Complete authenticated browser E2E, including cookie-blocked evidence download and deployed OAuth/provider behavior.
+- [ ] Complete deployment, backup/restore, restart, and production-readiness verification.
+- [ ] Reconcile final CI results and security documentation with the merged revision.
+
 - [x] Audit all visible controls and define a meaningful client-side result for each action.
 - [x] Add functional navigation across Mission, Findings, Evidence, Agents, Tools, Terminal, Reports, and Settings workspaces.
 - [x] Implement mission replay progression, pause, step, stage focus, and approval-gate flows.

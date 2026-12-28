@@ -28,6 +28,35 @@ function annotateError(error: unknown): void {
   console.log(`::error::${annotation}`);
 }
 
+async function closeDatabaseClient(client: unknown): Promise<void> {
+  if (!client || typeof client !== "object") return;
+  const candidate = client as {
+    end?: (...args: unknown[]) => unknown;
+    promise?: () => { end: () => Promise<void> };
+  };
+  // drizzle-orm/mysql2 creates a callback-based mysql2 pool when given a URL.
+  // Its promise facade owns the same pool and returns a real Promise from end.
+  if (candidate.promise) {
+    await candidate.promise().end();
+    return;
+  }
+  if (!candidate.end) return;
+  await new Promise<void>((resolve, reject) => {
+    let result: unknown;
+    try {
+      result = candidate.end!((error?: unknown) => error ? reject(error) : resolve());
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    if (result && typeof (result as Promise<unknown>).then === "function") {
+      (result as Promise<unknown>).then(() => resolve(), reject);
+    } else if (candidate.end!.length === 0) {
+      resolve();
+    }
+  });
+}
+
 function assertIsolatedDatabase(value: string | undefined): asserts value is string {
   if (process.env.NEXUS_MYSQL_TEST !== "isolated") throw new Error("Set NEXUS_MYSQL_TEST=isolated to opt in to synthetic MySQL verification.");
   if (!value) throw new Error("MYSQL_TEST_DATABASE_URL is required.");
@@ -178,7 +207,7 @@ main().catch((error) => {
     annotateError(error);
     process.exitCode = 1;
   }
-  if (database?.$client) await (database.$client as unknown as { end: () => Promise<void> }).end().catch(() => undefined);
+  await closeDatabaseClient(database?.$client).catch(() => undefined);
   if (connection) await connection.end().catch(() => undefined);
   if (storageDirectory) await fs.rm(storageDirectory, { recursive: true, force: true }).catch(() => undefined);
 });

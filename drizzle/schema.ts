@@ -1,8 +1,6 @@
-import { boolean, index, int, json, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, index, int, json, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
-/**
- * Core user table backing the Manus OAuth flow.
- */
+/** Core user table backing the configured OAuth/OIDC flow. */
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
   openId: varchar("openId", { length: 64 }).notNull().unique(),
@@ -16,8 +14,27 @@ export const users = mysqlTable("users", {
 });
 
 /**
- * Persisted report summaries; retain structured snapshots rather than raw artifact bytes.
- * Raw evidence belongs in the evidence store/S3 layer when that backend is introduced.
+ * Server-side session records make logout and revocation effective even when a
+ * JWT has been copied. `tokenId` is the JWT `jti`, never the token itself.
+ */
+export const authSessions = mysqlTable(
+  "auth_sessions",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    tokenId: varchar("tokenId", { length: 64 }).notNull().unique(),
+    userId: int("userId").notNull(),
+    expiresAt: timestamp("expiresAt").notNull(),
+    revokedAt: timestamp("revokedAt"),
+    lastSeenAt: timestamp("lastSeenAt"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [index("auth_sessions_user_idx").on(table.userId), index("auth_sessions_expiry_idx").on(table.expiresAt)],
+);
+
+/**
+ * Report rows are append-only revisions. Existing rows have `source=legacy`
+ * and NULL canonical relation fields; new rows always use a numeric mission
+ * relation, a monotonically increasing revision, and a content digest.
  */
 export const reportRecords = mysqlTable(
   "report_records",
@@ -25,22 +42,29 @@ export const reportRecords = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     ownerId: int("ownerId").notNull(),
     missionId: varchar("missionId", { length: 128 }).notNull(),
+    missionInternalId: int("missionInternalId"),
+    createdById: int("createdById"),
+    revision: int("revision"),
+    source: varchar("source", { length: 16 }).default("legacy").notNull(),
     title: varchar("title", { length: 255 }).notNull(),
     scope: text("scope").notNull(),
     status: varchar("status", { length: 64 }).notNull(),
     summary: text("summary").notNull(),
     findingSnapshot: json("findingSnapshot").notNull(),
     evidenceSnapshot: json("evidenceSnapshot").notNull(),
+    snapshot: json("snapshot"),
+    contentHash: varchar("contentHash", { length: 64 }),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
     updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   },
-  (table) => [index("report_records_owner_mission_idx").on(table.ownerId, table.missionId)],
+  (table) => [
+    index("report_records_owner_mission_idx").on(table.ownerId, table.missionId),
+    index("report_records_mission_revision_idx").on(table.missionInternalId, table.revision),
+    uniqueIndex("report_records_canonical_revision_unique").on(table.missionInternalId, table.revision),
+  ],
 );
 
-/**
- * Owner-bound assessment missions. The mission record holds operational metadata only;
- * raw evidence and tool output remain external to the database.
- */
+/** Owner-bound assessment cases (the public API calls these missions). */
 export const missions = mysqlTable(
   "missions",
   {
@@ -77,7 +101,7 @@ export const missionAssignments = mysqlTable(
   (table) => [index("mission_assignments_mission_user_idx").on(table.missionId, table.userId), index("mission_assignments_user_idx").on(table.userId)],
 );
 
-/** Approval requests enforce an explicit, auditable transition before a mission can advance. */
+/** Approval requests enforce an explicit, auditable human review decision. */
 export const missionApprovals = mysqlTable(
   "mission_approvals",
   {
@@ -97,7 +121,10 @@ export const missionApprovals = mysqlTable(
   (table) => [index("mission_approvals_mission_status_idx").on(table.missionId, table.status), index("mission_approvals_approver_status_idx").on(table.assignedApproverId, table.status)],
 );
 
-/** Immutable operational history for mission lifecycle, attachment, and approval events. */
+/**
+ * Operational history. New rows form a SHA-256 hash chain; legacy rows retain
+ * NULL hash columns and are reported as legacy rather than silently verified.
+ */
 export const missionActivity = mysqlTable(
   "mission_activity",
   {
@@ -107,12 +134,14 @@ export const missionActivity = mysqlTable(
     action: varchar("action", { length: 128 }).notNull(),
     summary: text("summary").notNull(),
     metadata: json("metadata"),
+    previousHash: varchar("previousHash", { length: 64 }),
+    entryHash: varchar("entryHash", { length: 64 }),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => [index("mission_activity_mission_created_idx").on(table.missionId, table.createdAt)],
 );
 
-/** Attachment metadata only; file bytes are stored in S3 through the storage helper. */
+/** Evidence metadata and integrity digest; bytes remain in a private provider. */
 export const missionAttachments = mysqlTable(
   "mission_attachments",
   {
@@ -124,12 +153,14 @@ export const missionAttachments = mysqlTable(
     fileKey: varchar("fileKey", { length: 1024 }).notNull(),
     url: varchar("url", { length: 2048 }).notNull(),
     sizeBytes: int("sizeBytes").notNull(),
+    sha256: varchar("sha256", { length: 64 }),
+    storageProvider: varchar("storageProvider", { length: 32 }).default("forge").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
-  (table) => [index("mission_attachments_mission_created_idx").on(table.missionId, table.createdAt)],
+  (table) => [index("mission_attachments_mission_created_idx").on(table.missionId, table.createdAt), index("mission_attachments_sha256_idx").on(table.sha256)],
 );
 
-/** Delivery ledger for owner-facing pending-approval alerts. */
+/** Delivery ledger for owner/approver-facing pending-approval alerts. */
 export const missionNotifications = mysqlTable(
   "mission_notifications",
   {
@@ -143,11 +174,12 @@ export const missionNotifications = mysqlTable(
     createdAt: timestamp("createdAt").defaultNow().notNull(),
     deliveredAt: timestamp("deliveredAt"),
   },
-  (table) => [index("mission_notifications_mission_created_idx").on(table.missionId, table.createdAt), index("mission_notifications_approval_idx").on(table.approvalId)],
+  (table) => [index("mission_notifications_mission_created_idx").on(table.missionId, table.createdAt), index("mission_notifications_approval_idx").on(table.approvalId), index("mission_notifications_recipient_idx").on(table.recipientId)],
 );
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+export type AuthSession = typeof authSessions.$inferSelect;
 export type ReportRecord = typeof reportRecords.$inferSelect;
 export type InsertReportRecord = typeof reportRecords.$inferInsert;
 export type Mission = typeof missions.$inferSelect;

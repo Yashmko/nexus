@@ -284,6 +284,19 @@ export function createInMemoryDatabase(seed: FixtureTables, options: InMemoryDat
     return tables[table];
   }
 
+  const dateColumns = new Set(["createdAt", "updatedAt", "lastSignedIn", "decidedAt", "deliveredAt", "expiresAt", "revokedAt", "lastSeenAt"]);
+  function normalizeColumnValue(column: string, value: unknown): unknown {
+    if (dateColumns.has(column) && typeof value === "string") {
+      const candidate = value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
+      const parsed = new Date(candidate);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    if (typeof value === "string" && ["findingSnapshot", "evidenceSnapshot", "snapshot", "metadata"].includes(column)) {
+      try { return JSON.parse(value); } catch { return value; }
+    }
+    return value;
+  }
+
   function insertRow(table: string, columns: string[], values: Array<unknown | typeof DEFAULT_VALUE>): number {
     const row: FixtureRow = { ...(defaults[table] ?? {}) };
     columns.forEach((column, index) => {
@@ -291,7 +304,7 @@ export function createInMemoryDatabase(seed: FixtureTables, options: InMemoryDat
       // Drizzle emits the literal `default` for columns backed by a schema
       // default (autoincrement id, defaultNow() timestamps, enum defaults).
       // Those keep the fixture default / stay undefined, mirroring MySQL.
-      if (value !== DEFAULT_VALUE) row[column] = value;
+      if (value !== DEFAULT_VALUE) row[column] = normalizeColumnValue(column, value);
     });
     const unique = uniqueKeys[table] ?? [];
     const duplicate = unique.length
@@ -357,7 +370,7 @@ export function createInMemoryDatabase(seed: FixtureTables, options: InMemoryDat
       for (const row of rowsOf(table)) {
         if (!evaluate(predicate, row)) continue;
         columns.forEach((column, index) => {
-          row[column] = values[index];
+          row[column] = normalizeColumnValue(column, values[index]);
         });
         // Mirror MySQL's `onUpdateNow()` behaviour for the audit-relevant tables.
         if ("updatedAt" in row) row.updatedAt = new Date();
@@ -369,7 +382,9 @@ export function createInMemoryDatabase(seed: FixtureTables, options: InMemoryDat
     const selectMatch = /^select ([\s\S]*?) from ([\s\S]*)$/i.exec(sql);
     if (selectMatch) {
       const [, selectList, rest] = selectMatch;
-      let remainder = rest;
+      // Row locks are meaningful to MySQL; the serialized fixture transaction
+      // below supplies the equivalent test boundary.
+      let remainder = rest.replace(/\s+for update\b/gi, "");
       const fromMatch = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(remainder);
       if (!fromMatch) throw new Error(`Unsupported SELECT FROM: ${sql}`);
       const baseTable = fromMatch[1];
@@ -476,5 +491,36 @@ export function createInMemoryDatabase(seed: FixtureTables, options: InMemoryDat
     throw new Error(`In-memory DB cannot execute: ${sql}`);
   });
 
-  return { db, queryLog, tables, nextSyntheticId: () => (syntheticId += 1) };
+  // mysql-proxy deliberately rejects transactions. The fixture adapter adds a
+  // serialized, snapshot-backed transaction boundary so the production helpers
+  // can be tested without pretending that this is a MySQL isolation engine.
+  let transactionQueue: Promise<void> = Promise.resolve();
+  const transactionalDb = new Proxy(db, {
+    get(target, property) {
+      if (property === "transaction") {
+        return async <T>(work: (tx: unknown) => Promise<T>): Promise<T> => {
+          const run = async (): Promise<T> => {
+            const tableSnapshot = structuredClone(tables);
+            const idSnapshot = { ...autoIncrement };
+            try {
+              return await work(transactionalDb);
+            } catch (error) {
+              for (const key of Object.keys(tables)) delete tables[key];
+              Object.assign(tables, tableSnapshot);
+              for (const key of Object.keys(autoIncrement)) delete autoIncrement[key];
+              Object.assign(autoIncrement, idSnapshot);
+              throw error;
+            }
+          };
+          const result = transactionQueue.then(run, run);
+          transactionQueue = result.then(() => undefined, () => undefined);
+          return result;
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
+  return { db: transactionalDb, queryLog, tables, nextSyntheticId: () => (syntheticId += 1) };
 }

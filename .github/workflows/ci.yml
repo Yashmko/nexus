@@ -13,6 +13,19 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test-only
+          MYSQL_DATABASE: nexus_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest-only --silent"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -26,5 +39,15 @@ jobs:
         run: pnpm check
       - name: Run tests
         run: pnpm test
+      - name: Verify fresh and upgraded MySQL migrations
+        run: pnpm exec tsx server/mysqlMigration.integration.ts
+        env:
+          NEXUS_MYSQL_TEST: isolated
+          MYSQL_MIGRATION_TEST_DATABASE_URL: mysql://root:test-only@127.0.0.1:3306/nexus_test
+      - name: Verify MySQL workflows and concurrency
+        run: pnpm exec tsx server/mysqlWorkflow.integration.ts
+        env:
+          NEXUS_MYSQL_TEST: isolated
+          MYSQL_TEST_DATABASE_URL: mysql://root:test-only@127.0.0.1:3306/nexus_test
       - name: Production build
         run: pnpm build

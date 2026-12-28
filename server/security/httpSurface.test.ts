@@ -134,6 +134,53 @@ describe("cross-site request forgery surface", () => {
   });
 });
 
+describe("same-origin authentication entry point", () => {
+  it("starts a Manus-compatible login without browser provider configuration", async () => {
+    const app = express();
+    const { registerOAuthRoutes } = await import("../_core/oauth");
+    registerOAuthRoutes(app);
+    const oauthServer = await listen(app);
+    try {
+      const response = await request(oauthServer.port, {
+        method: "GET",
+        path: "/api/auth/login?returnTo=%2Freports%3Frevision%3D2",
+      });
+      expect(response.status).toBe(302);
+      const location = response.headers.location;
+      expect(location).toBeTruthy();
+      const authorizationUrl = new URL(location!);
+      expect(authorizationUrl.origin).toBe("https://portal.invalid");
+      expect(authorizationUrl.pathname).toBe("/app-auth");
+      expect(authorizationUrl.searchParams.get("appId")).toBe("nexus-test-app");
+      expect(authorizationUrl.searchParams.get("state")).toBeTruthy();
+      expect(response.headers["set-cookie"]?.some((cookie) => cookie.startsWith("nexus_oauth_state="))).toBe(true);
+      expect(response.headers["set-cookie"]?.some((cookie) => cookie.startsWith("nexus_return_to="))).toBe(true);
+    } finally {
+      await oauthServer.close();
+    }
+  });
+});
+
+describe("secure OAuth state cookies", () => {
+  it("retains the host-only cookie on HTTPS requests", async () => {
+    const app = express();
+    const { registerOAuthRoutes } = await import("../_core/oauth");
+    registerOAuthRoutes(app);
+    const oauthServer = await listen(app);
+    try {
+      const response = await request(oauthServer.port, {
+        method: "GET",
+        path: "/api/auth/login",
+        headers: { "x-forwarded-proto": "https" },
+      });
+      expect(response.status).toBe(302);
+      expect(response.headers["set-cookie"]?.some((cookie) => cookie.startsWith("__Host-oauth_state=") && cookie.includes("Secure"))).toBe(true);
+    } finally {
+      await oauthServer.close();
+    }
+  });
+});
+
 describe("oauth callback CSRF guard", () => {
   it("rejects a forged oauth state", async () => {
     const app = express();

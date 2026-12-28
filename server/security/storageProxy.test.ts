@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COOKIE_NAME } from "../../shared/const";
 import { sdk } from "../_core/sdk";
 import { registerStorageProxy } from "../_core/storageProxy";
-import { USERS } from "./fixtures";
+import { securityFixtures, USERS } from "./fixtures";
 import { setupSecurityDatabase } from "./harness";
 import { listen, request, type HttpResponse } from "./httpClient";
 
@@ -138,14 +138,31 @@ describe("storage proxy: mission evidence objects", () => {
     }
   });
 
-  it("keeps mission scoping for other sub-paths inside a mission prefix", async () => {
+  it("allows a registered attachment within an authorized mission", async () => {
+    const key = "missions/100/findings/notes.txt";
+    const { seed } = securityFixtures();
+    setupSecurityDatabase({
+      mission_attachments: [
+        ...seed.mission_attachments,
+        { ...seed.mission_attachments[0], id: 2, fileKey: key, url: `/manus-storage/${key}` },
+      ],
+    });
+    const response = await request(server.port, {
+      method: "GET",
+      path: `/manus-storage/${key}`,
+      headers: { cookie: await sessionCookie("owner-a") },
+    });
+    expect(isAllowed(response)).toBe(true);
+  });
+
+  it("does not expose an unregistered object under an authorized mission prefix", async () => {
     const key = "missions/100/findings/notes.txt";
     const owner = await request(server.port, {
       method: "GET",
       path: `/manus-storage/${key}`,
       headers: { cookie: await sessionCookie("owner-a") },
     });
-    expect(isAllowed(owner)).toBe(true);
+    expect(owner.status).toBe(404);
 
     const outsider = await request(server.port, {
       method: "GET",

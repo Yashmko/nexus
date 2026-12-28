@@ -1,6 +1,5 @@
 /* NEXUS design reminder: Forensic Timeline uses near-black graphite foundations, precise typography,
    restrained blue-gray focus, and semantic status colors used only when they communicate a decision. */
-@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap");
 @import "tailwindcss";
 @import "tw-animate-css";
 
@@ -149,7 +148,7 @@ dd { margin: 0; color: #cdd5d3; font-family: "IBM Plex Mono", monospace; font-si
 
 /* Functional workspaces continue the same forensic-ledger system across every active navigation view. */
 .workspace { position: relative; }
-.functional-workspace { position: absolute; z-index: 4; inset: 0; overflow: auto; padding: 26px 28px 38px; background: #0a0e0f; background-image: linear-gradient(rgba(8,10,11,.92), rgba(8,10,11,.96)), url('/manus-storage/nexus-mission-field_ae773504.png'); background-size: cover; }
+.functional-workspace { position: absolute; z-index: 4; inset: 0; overflow: auto; padding: 26px 28px 38px; background: #0a0e0f; background-image: linear-gradient(rgba(8,10,11,.92), rgba(8,10,11,.96)); background-size: cover; }
 .functional-workspace { animation: workspace-enter 220ms var(--nexus-ease-out, cubic-bezier(.23,1,.32,1)) both; }
 .workspace-feedback { position: fixed; z-index: 20; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 9px; max-width: 360px; padding: 12px 14px; border: 1px solid rgba(125,159,100,.62); color: #dbead4; background: rgba(20,31,22,.95); box-shadow: 0 14px 36px rgba(0,0,0,.35); font-family: "IBM Plex Mono", monospace; font-size: 10px; line-height: 1.45; animation: status-enter 180ms cubic-bezier(.23,1,.32,1) both; }.workspace-feedback svg { flex: 0 0 auto; color: #a5c58f; }
 .functional-header { display: grid; grid-template-columns: 1fr auto; gap: 15px; align-items: end; padding-bottom: 20px; border-bottom: 1px solid rgba(141,164,181,.28); }

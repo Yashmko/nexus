@@ -57,6 +57,7 @@ export type SecurityFixtures = {
 
 export function securityFixtures(): SecurityFixtures {
   const seed: FixtureTables = {
+    auth_sessions: [],
     users: [
       user(1, "owner-a", "user"),
       user(2, "analyst-a", "user"),
@@ -171,8 +172,8 @@ export function securityFixtures(): SecurityFixtures {
       },
     ],
     mission_activity: [
-      { id: 1, missionId: MISSIONS.owned, actorId: 1, action: "mission_created", summary: "Created mission MIS-OWNED.", metadata: null, createdAt: EARLIER },
-      { id: 2, missionId: MISSIONS.owned, actorId: 2, action: "approval_requested", summary: "Requested engagement close approval.", metadata: { approvalId: 702 }, createdAt: NOW },
+      { id: 1, missionId: MISSIONS.owned, actorId: 1, action: "mission_created", summary: "Created mission MIS-OWNED.", metadata: null, previousHash: null, entryHash: null, createdAt: EARLIER },
+      { id: 2, missionId: MISSIONS.owned, actorId: 2, action: "approval_requested", summary: "Requested engagement close approval.", metadata: { approvalId: 702 }, previousHash: null, entryHash: null, createdAt: NOW },
     ],
     mission_attachments: [
       {
@@ -184,6 +185,8 @@ export function securityFixtures(): SecurityFixtures {
         fileKey: "missions/100/evidence/scan-output.txt_0f1e2d3c",
         url: "/manus-storage/missions/100/evidence/scan-output.txt_0f1e2d3c",
         sizeBytes: 2048,
+        sha256: null,
+        storageProvider: "forge",
         createdAt: NOW,
       },
     ],
@@ -195,6 +198,12 @@ export function securityFixtures(): SecurityFixtures {
         id: 1,
         ownerId: 1,
         missionId: "MIS-OWNED",
+        missionInternalId: null,
+        createdById: 1,
+        revision: null,
+        source: "legacy",
+        snapshot: null,
+        contentHash: null,
         title: "Owner report",
         scope: "10.0.0.0/24",
         status: "draft",
@@ -208,6 +217,12 @@ export function securityFixtures(): SecurityFixtures {
         id: 2,
         ownerId: 5,
         missionId: "MIS-OUTSIDER",
+        missionInternalId: null,
+        createdById: 5,
+        revision: null,
+        source: "legacy",
+        snapshot: null,
+        contentHash: null,
         title: "Outsider report",
         scope: "10.0.1.0/24",
         status: "draft",
@@ -221,8 +236,9 @@ export function securityFixtures(): SecurityFixtures {
   };
 
   const defaults: Record<string, FixtureRow> = {
+    auth_sessions: { revokedAt: null, lastSeenAt: null, createdAt: NOW },
     users: { role: "user", createdAt: NOW, updatedAt: NOW, lastSignedIn: NOW },
-    report_records: { status: "draft", createdAt: NOW, updatedAt: NOW },
+    report_records: { status: "draft", missionInternalId: null, createdById: null, revision: null, source: "legacy", snapshot: null, contentHash: null, createdAt: NOW, updatedAt: NOW },
     missions: {
       status: "active",
       risk: "info",
@@ -236,10 +252,10 @@ export function securityFixtures(): SecurityFixtures {
     },
     mission_assignments: { createdAt: NOW },
     mission_approvals: { status: "pending", decisionNote: null, decidedById: null, decidedAt: null, createdAt: NOW, updatedAt: NOW },
-    mission_activity: { actorId: null, metadata: null, createdAt: NOW },
-    mission_attachments: { createdAt: NOW },
+    mission_activity: { actorId: null, metadata: null, previousHash: null, entryHash: null, createdAt: NOW },
+    mission_attachments: { sha256: null, storageProvider: "forge", createdAt: NOW },
     mission_notifications: { status: "queued", recipientId: null, deliveredAt: null, createdAt: NOW },
   };
 
-  return { seed, defaults, uniqueKeys: { users: ["openId"], missions: ["missionKey"] } };
+  return { seed, defaults, uniqueKeys: { users: ["openId"], missions: ["missionKey"], auth_sessions: ["tokenId"] } };
 }
